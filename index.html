@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>指数罗盘 · 多指数走势叠加对比</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="bgLayer" class="bg-layer" aria-hidden="true"></div>
+<canvas id="cursorTrail" class="cursor-trail" aria-hidden="true"></canvas>
+<div id="cursorDot" class="cursor-dot" hidden aria-hidden="true"></div>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 48 48" width="45" height="45">
+          <defs>
+            <radialGradient id="bmCore" cx="50%" cy="34%" r="74%">
+              <stop offset="0%" stop-color="#2c2244"/>
+              <stop offset="100%" stop-color="#0a0711"/>
+            </radialGradient>
+          </defs>
+          <circle class="bm-ring" cx="24" cy="24" r="21.6" fill="none"
+                  stroke="#a78bfa" stroke-opacity="0.26" stroke-width="0.9"/>
+          <circle cx="24" cy="24" r="12.4" fill="url(#bmCore)"/>
+          <g class="bm-sweep">
+            <line class="bm-needle" x1="24" y1="24" x2="24" y2="7"
+                  stroke="#f1ecff" stroke-width="0.9" stroke-linecap="round"/>
+            <circle class="bm-tip" cx="24" cy="7" r="1.55" fill="#faf7ff"/>
+          </g>
+          <circle cx="9.2" cy="38.4" r="1.1" fill="#a78bfa" fill-opacity="0.8"/>
+          <circle cx="38.8" cy="38.4" r="1.1" fill="#a78bfa" fill-opacity="0.8"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1>指数罗盘</h1>
+        <p>多市场指数走势叠加对比台</p>
+      </div>
+    </div>
+    <div class="topbar-meta">
+      <button class="icon-btn side-toggle" id="sideToggle" title="指数库" aria-label="打开指数库">
+        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/></svg>
+      </button>
+      <div class="meta-item">
+        <span class="meta-k">数据源</span>
+        <span class="meta-v">东方财富 · 日线</span>
+      </div>
+      <div class="meta-item">
+        <span class="meta-k">更新于</span>
+        <span class="meta-v mono" id="updateTime">—</span>
+      </div>
+      <button class="icon-btn" id="bgToggle" title="开关动态背景" aria-label="开关动态背景">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3l1.9 4.6L18.5 9.5 13.9 11.4 12 16l-1.9-4.6L5.5 9.5l4.6-1.9z"/>
+          <path d="M18 15l.9 2.1 2.1.9-2.1.9L18 21l-.9-2.1-2.1-.9 2.1-.9z"/>
+        </svg>
+      </button>
+      <button class="icon-btn" id="refreshBtn" title="刷新数据" aria-label="刷新数据">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="side-head">
+        <div class="side-title">指数库<span class="count" id="selCount">0 / 20</span></div>
+        <button class="text-btn" id="clearBtn">清空</button>
+      </div>
+
+      <div class="search-box">
+        <svg class="search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
+        </svg>
+        <input id="searchInput" type="text" placeholder="搜索指数 / 股票 / 基金" autocomplete="off" spellcheck="false">
+        <button class="clear-search" id="clearSearch" hidden aria-label="清除">×</button>
+        <div class="search-panel" id="searchPanel" hidden></div>
+      </div>
+
+      <nav class="group-tabs" id="groupTabs"></nav>
+      <div class="picker" id="picker"></div>
+      <div class="side-foot">
+        <span>点击标的即可叠加 / 移除</span>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="toolbar">
+        <div class="tool-group" id="granGroup">
+          <button data-gran="day" class="active">日</button>
+          <button data-gran="month">月</button>
+        </div>
+        <div class="tool-divider"></div>
+        <div class="tool-group" id="modeGroup">
+          <button data-mode="norm" class="active">归一化</button>
+          <button data-mode="pct">涨跌幅</button>
+          <button data-mode="raw">点位</button>
+          <button data-mode="rel">相对强弱</button>
+        </div>
+        <div class="tool-divider"></div>
+        <div class="tool-group" id="viewGroup">
+          <button data-view="trend" class="active">走势叠加</button>
+          <button data-view="scatter">风险收益分布</button>
+        </div>
+        <div class="tool-spacer"></div>
+        <label class="switch" id="logSwitch">
+          <input type="checkbox" id="logToggle">
+          <span class="track"><span class="knob"></span></span>
+          <span class="switch-label">对数坐标</span>
+        </label>
+        <button class="btn" id="exportBtn">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 21h16"/>
+          </svg>
+          导出图片
+        </button>
+      </div>
+
+      <section class="card chart-card">
+        <div class="chip-bar" id="chipBar"></div>
+        <div class="chart-head">
+          <div>
+            <div class="chart-title" id="chartTitle">走势对比</div>
+            <div class="chart-sub" id="chartSub">选择标的开始对比</div>
+          </div>
+          <div class="chart-head-right">
+            <div class="legend-hint" id="legendHint">悬停高亮 · 点击标签可隐藏</div>
+            <button class="zoom-reset" id="zoomReset" hidden></button>
+          </div>
+        </div>
+        <div class="chart" id="chart"></div>
+        <div class="pin-layer" id="pinLayer" aria-hidden="true"></div>
+        <div class="cursor-ring" id="cursorRing" hidden aria-hidden="true">
+          <i class="cr-arm cr-up"></i><i class="cr-arm cr-down"></i>
+          <i class="cr-arm cr-left"></i><i class="cr-arm cr-right"></i>
+          <b class="cr-dot"></b>
+        </div>
+        <div class="chart-rangebar">
+        <div class="tool-group" id="rangeGroup">
+          <button data-range="1m">1月</button>
+          <button data-range="3m">3月</button>
+          <button data-range="6m">6月</button>
+          <button data-range="ytd">今年</button>
+          <button data-range="1y" class="active">1年</button>
+          <button data-range="3y">3年</button>
+          <button data-range="5y">5年</button>
+          <button data-range="10y">10年</button>
+          <button data-range="20y">20年</button>
+          <button data-range="max">全部</button>
+        </div>
+        </div>
+        <div class="chart-foot" id="chartFoot"></div>
+      </section>
+
+      <div class="splitter" id="splitter" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="拖动调整图表与表格高度"></div>
+
+      <section class="card table-card" id="tableCard">
+        <div class="table-head">
+          <div class="table-title">区间表现</div>
+          <div class="table-sub" id="tableSub">—</div>
+        </div>
+        <div class="table-wrap">
+          <table class="stat-table">
+            <thead>
+              <tr>
+                <th class="col-name">标的</th>
+                <th data-sort="ret" class="num">区间涨跌</th>
+                <th data-sort="cagr" class="num">年化收益</th>
+                <th data-sort="vol" class="num">年化波动</th>
+                <th data-sort="mdd" class="num">最大回撤</th>
+                <th data-sort="sharpe" class="num">夏普比率</th>
+                <th data-sort="corr" class="num">与基准相关</th>
+                <th class="col-act"></th>
+              </tr>
+            </thead>
+            <tbody id="statBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <footer class="disclaimer">
+        数据来自东方财富公开行情接口，仅供研究与学习使用，不构成任何投资建议。指数历史表现不预示未来收益。
+      </footer>
+    </main>
+  </div>
+</div>
+
+<!-- ECharts 走公共 CDN（比托管沙箱快十几倍），失败时回落到本地副本 -->
+  <script src="https://cdn.staticfile.org/echarts/5.5.0/echarts.min.js"></script>
+  <script>window.echarts || document.write('<script src="vendor/echarts.min.js"><\/script>');</script>
+<!-- app.js 尽量早执行：它一跑起来就会请求行情，别让数据等脚本 -->
+<div class="side-mask" id="sideMask" aria-hidden="true"></div>
+<script src="presets.js"></script>
+<script src="stats.js"></script>
+<script src="api.js"></script>
+<script src="app.js"></script>
+<script src="specular.js"></script>
+<script type="module" src="particles.js"></script>
+</body>
+</html>
