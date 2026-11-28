@@ -1310,3 +1310,22 @@ body * {
   .chart-title { font-size: 14px; }
   .chip-bar { padding: 8px 12px 4px; max-height: 74px; }
 }
+
+/* 手机上表格标题会被副标题挤成两行，改成上下排列 */
+@media (max-width: 640px) {
+  .table-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 10px 12px 6px;
+  }
+  .table-title {
+    white-space: nowrap;
+    font-size: 13px;
+  }
+  .table-sub {
+    font-size: 10.5px;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+}
