@@ -1289,7 +1289,8 @@ body * {
   /* 图表优先，表格让位 */
   .main { padding: 10px 12px 10px; }
   .chart-card { min-height: 260px; }
-  .table-card { height: 200px; }
+  /* 不能用固定高度，否则会覆盖拖拽用的 --table-h */
+  :root { --table-h: 200px; }
   .splitter { height: 12px; }
 
   /* 时间档位横向滚动 */
@@ -1329,3 +1330,7 @@ body * {
     color: var(--muted);
   }
 }
+
+/* 触屏手势：图表横向拖动、分栏纵向拖动，都要告诉浏览器别抢 */
+.chart { touch-action: pan-y; }
+.splitter { touch-action: none; }

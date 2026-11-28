@@ -1136,8 +1136,9 @@ function initPanControls() {
     { passive: false, capture: true }
   );
 
+  // 用 pointer 事件而不是 mouse：触屏拖拽不会触发 mouse 事件
   el.addEventListener(
-    'mousedown',
+    'pointerdown',
     (e) => {
       if (state.view !== 'trend' || !state.data) return;
       if (e.button !== 0 && e.button !== 1) return;
@@ -1146,14 +1147,21 @@ function initPanControls() {
         e.preventDefault();
         e.stopPropagation();
       }
+      if (e.pointerType === 'touch') el.setPointerCapture(e.pointerId);
       el.style.cursor = 'grabbing';
     },
     true
   );
 
-  window.addEventListener('mousemove', (e) => {
+  // 系统抢走手势（比如判定为滚动）时，干净地结束拖动
+  el.addEventListener('pointercancel', () => {
+    drag = null;
+    el.style.cursor = '';
+  });
+
+  window.addEventListener('pointermove', (e) => {
     if (!drag) return;
-    e.preventDefault();
+    if (e.pointerType === 'mouse') e.preventDefault();
     const d = state.data;
     const n = d.dates.length;
     const span = drag.i1 - drag.i0;
@@ -1169,7 +1177,7 @@ function initPanControls() {
     scheduleChart();
   });
 
-  window.addEventListener('mouseup', (e) => {
+  window.addEventListener('pointerup', (e) => {
     if (!drag) return;
     if (e.button !== 0 && e.button !== 1) return;
     drag = null;
