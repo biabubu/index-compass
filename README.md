@@ -11,7 +11,7 @@
 node server.js
 ```
 
-然后打开 <http://localhost:5173>。
+然后打开 <https://biabubu.github.io/index-compass>。
 
 零依赖，不需要 `npm install`；只需要本机有 Node.js 18 以上版本。
 
