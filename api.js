@@ -1,10 +1,14 @@
 /**
  * 浏览器端行情数据层
  *
- * 东方财富这三个接口都允许跨域直连（K 线/报价回显 Origin，搜索支持 JSONP），
- * 所以整个应用可以做成纯静态站点，不再需要 Node 后端中转。
- * 好处：数据由用户浏览器直连国内源，比绕一圈海外服务器快得多；
- *       站点可以放到 GitHub Pages / Cloudflare Pages 这类免费静态托管上。
+ * 东方财富这几个接口允许跨域直连（K 线/报价回显 Origin，搜索支持 JSONP），
+ * 所以整个应用可以做成纯静态站点，不需要 Node 后端中转。
+ *
+ * 但直连也意味着请求直接从用户 IP 打出去，东方财富对高频访问有风控，
+ * 所以这里加了本地缓存：
+ *   1. 新鲜缓存（30 分钟内）直接用，不再发请求
+ *   2. 请求失败时，退回到 7 天内的旧缓存兜底，页面不会直接变空白
+ * 这样正常使用一天只有几次真实请求，不容易触发封禁。
  */
 (function () {
   'use strict';
@@ -14,7 +18,32 @@
   const SEARCH_BASE = 'https://searchapi.eastmoney.com/api/suggest/get';
   const SEARCH_TOKEN = 'D43BF722C8E33BDC906FB84D85E326E8';
 
-  /** 带超时的 fetch */
+  const CACHE_PREFIX = 'em_kline_v2:';
+  const FRESH_MS = 30 * 60 * 1000; // 30 分钟内视为新鲜
+  const STALE_MS = 7 * 24 * 60 * 60 * 1000; // 网络失败时最多用 7 天前的数据
+
+  // ---------- 缓存 ----------
+  function cacheRead(key) {
+    try {
+      const raw = localStorage.getItem(CACHE_PREFIX + key);
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      if (!obj || !Array.isArray(obj.rows) || !obj.rows.length) return null;
+      return obj;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function cacheWrite(key, payload) {
+    try {
+      localStorage.setItem(CACHE_PREFIX + key, JSON.stringify(payload));
+    } catch (e) {
+      // 配额满了就放弃缓存，不影响功能
+    }
+  }
+
+  // ---------- 网络 ----------
   async function getJson(url, timeout = 20000) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeout);
@@ -23,7 +52,8 @@
         signal: ctrl.signal,
         mode: 'cors',
         credentials: 'omit',
-        cache: 'no-store',
+        // 允许浏览器用自己的 HTTP 缓存，减少重复请求
+        cache: 'default',
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();
@@ -57,7 +87,6 @@
     });
   }
 
-  /** YYYYMMDD */
   function compactDate(d) {
     return (
       d.getFullYear().toString() +
@@ -67,11 +96,27 @@
   }
 
   /**
-   * 拉单个标的的日线。
-   * days > 0 时只取最近 N 个自然日，避免一次拖几 MB 下来。
-   * 返回 { id, name, code, rows, total }
+   * 拉单个标的的日线，带缓存。
+   * 返回 { id, name, code, rows, total, fromCache, stale }
    */
-  async function fetchKline(secid, days) {
+  async function fetchKline(secid, days, force) {
+    const key = `${secid}:${days}`;
+    const hit = cacheRead(key);
+    const age = hit ? Date.now() - hit.at : Infinity;
+
+    // force=true（点刷新按钮）时跳过新鲜缓存，强制回源
+    if (!force && hit && age < FRESH_MS) {
+      return {
+        id: secid,
+        name: hit.name,
+        code: hit.code,
+        rows: hit.rows,
+        total: hit.total || hit.rows.length,
+        fromCache: true,
+        stale: false,
+      };
+    }
+
     let beg = '0';
     if (days > 0) {
       const from = new Date(Date.now() - (days + 30) * 86400000);
@@ -83,28 +128,53 @@
       '&fields2=f51,f52,f53,f54,f55,f56,f57,f58' +
       `&klt=101&fqt=1&beg=${beg}&end=20500101`;
 
-    const json = await getJson(url);
-    const data = json && json.data;
-    if (!data || !Array.isArray(data.klines) || !data.klines.length) return null;
+    try {
+      const json = await getJson(url);
+      const data = json && json.data;
+      if (!data || !Array.isArray(data.klines) || !data.klines.length) {
+        const e = new Error('无数据');
+        e.noData = true; // 标的本身没有数据，可以从自选里移除
+        throw e;
+      }
+      const rows = [];
+      for (const line of data.klines) {
+        const p = line.split(',');
+        const c = Number(p[2]);
+        if (!Number.isFinite(c) || c <= 0) continue;
+        rows.push({ d: p[0], c });
+      }
+      if (!rows.length) {
+        const e = new Error('无有效数据');
+        e.noData = true;
+        throw e;
+      }
 
-    const rows = [];
-    for (const line of data.klines) {
-      const p = line.split(',');
-      const c = Number(p[2]);
-      if (!Number.isFinite(c) || c <= 0) continue;
-      rows.push({ d: p[0], c });
+      const payload = {
+        at: Date.now(),
+        name: data.name || secid,
+        code: data.code || secid,
+        rows,
+        total: data.dktotal || rows.length,
+      };
+      cacheWrite(key, payload);
+      return { id: secid, ...payload, fromCache: false, stale: false };
+    } catch (err) {
+      // 网络失败或被风控：用旧缓存兜底，别让页面直接空掉
+      if (hit && age < STALE_MS) {
+        return {
+          id: secid,
+          name: hit.name,
+          code: hit.code,
+          rows: hit.rows,
+          total: hit.total || hit.rows.length,
+          fromCache: true,
+          stale: true,
+        };
+      }
+      throw err;
     }
-    if (!rows.length) return null;
-    return {
-      id: secid,
-      name: data.name || secid,
-      code: data.code || secid,
-      rows,
-      total: data.dktotal || rows.length,
-    };
   }
 
-  /** 并发上限 */
   async function mapLimit(items, limit, fn) {
     const out = new Array(items.length);
     let cursor = 0;
@@ -115,7 +185,8 @@
         try {
           out[i] = await fn(items[i], i);
         } catch (e) {
-          out[i] = { __error: e.message, id: items[i] };
+          // noData=true 才允许前端把标的从自选里移除；网络失败要保留选择
+          out[i] = { __error: e.message, noData: !!e.noData, id: items[i] };
         }
       }
     });
@@ -126,18 +197,24 @@
   /**
    * 组合成前端要的结构：统一日期轴 + 每个标的的收盘价数组。
    * hasMore 表示上游还有更早的数据没取（用于「拖到左端自动补载」）。
+   * stale 表示这次有标的是用旧缓存兜底的。
    */
-  async function fetchChart(ids, days) {
-    const fetched = await mapLimit(ids, 6, (id) => fetchKline(id, days));
+  async function fetchChart(ids, days, opts) {
+    const force = !!(opts && opts.force);
+    const fetched = await mapLimit(ids, 6, (id) => fetchKline(id, days, force));
     const ok = [];
     const failed = [];
     fetched.forEach((item, i) => {
-      if (!item) failed.push({ id: ids[i], reason: '无数据' });
-      else if (item.__error) failed.push({ id: ids[i], reason: item.__error });
-      else ok.push(item);
+      if (!item) failed.push({ id: ids[i], reason: '无数据', removable: true });
+      else if (item.__error) {
+        failed.push({ id: ids[i], reason: item.__error, removable: !!item.noData });
+      } else ok.push(item);
     });
     if (!ok.length) {
-      const err = new Error('数据源未返回任何有效数据，请稍后重试');
+      const err = new Error(
+        '数据源暂时不可用。东方财富对高频访问有风控，可能是当前网络 IP 被临时限制，' +
+          '可以换个网络（如手机热点）或稍后再试。'
+      );
       err.failed = failed;
       throw err;
     }
@@ -158,20 +235,20 @@
       return { id: s.id, name: s.name, code: s.code, values };
     });
 
-    // 任意一个标的的取回条数少于它的总条数，说明上游还有更早的数据
     const hasMore = ok.some((s) => s.rows.length < s.total);
+    const stale = ok.some((s) => s.stale);
 
     return {
       dates,
       series,
       failed,
       hasMore,
+      stale,
       earliest: hasMore ? null : dates[0],
       latest: dates[dates.length - 1],
     };
   }
 
-  /** 实时报价 */
   async function fetchQuotes(secids) {
     if (!secids.length) return [];
     const url =
@@ -187,7 +264,6 @@
     }));
   }
 
-  /** 搜索标的 */
   async function searchSymbol(keyword) {
     const url =
       `${SEARCH_BASE}?input=${encodeURIComponent(keyword)}` +

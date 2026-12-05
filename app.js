@@ -285,15 +285,19 @@ async function refresh(force = false, quiet = false, resetWindow = false) {
   $('#refreshBtn').classList.add('spinning');
   try {
     // 浏览器直连东方财富（接口允许跨域），不再经过后端
-    const json = await MarketAPI.fetchChart(state.selected.slice(), days);
+    const json = await MarketAPI.fetchChart(state.selected.slice(), days, { force });
     if (seq !== reqSeq) return;
 
     // 剔除服务端返回失败的标的
-    if (Array.isArray(json.failed) && json.failed.length) {
-      const failedIds = json.failed.map((f) => f.id);
+    const removable = (json.failed || []).filter((f) => f.removable !== false);
+    if (removable.length) {
+      const failedIds = removable.map((f) => f.id);
       state.selected = state.selected.filter((id) => !failedIds.includes(id));
       saveState();
       toast(`${failedIds.length} 个标的无数据，已自动移除`);
+    } else if (Array.isArray(json.failed) && json.failed.length) {
+      // 网络/风控导致的失败：保留选择，只提示本次没取到
+      toast(`${json.failed.length} 个标的本轮取数失败，已保留在自选中`);
     }
     // 预计算前值填充，绘图时按窗口切片
     for (const s of json.series) {
@@ -301,6 +305,7 @@ async function refresh(force = false, quiet = false, resetWindow = false) {
       if (!state.presetMap.has(s.id)) state.meta[s.id] = { name: s.name, code: s.code };
     }
     state.data = json;
+    if (json.stale) toast('数据源暂时不可用，当前显示的是本地缓存');
     state.hasMore = !!json.hasMore;
     state.earliest = json.earliest || (json.dates.length ? json.dates[0] : null);
     state.latest = json.latest || (json.dates.length ? json.dates[json.dates.length - 1] : null);
